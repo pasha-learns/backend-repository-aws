@@ -7,6 +7,11 @@ import { Runtime } from "aws-cdk-lib/aws-lambda";
 import { NodejsFunction } from "aws-cdk-lib/aws-lambda-nodejs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as s3n from "aws-cdk-lib/aws-s3-notifications";
+import {
+  AwsCustomResource,
+  AwsCustomResourcePolicy,
+  PhysicalResourceId
+} from "aws-cdk-lib/custom-resources";
 import type { Construct } from "constructs";
 
 export class ImportServiceAwsStack extends cdk.Stack {
@@ -23,6 +28,38 @@ export class ImportServiceAwsStack extends cdk.Stack {
     const trimmedBucketName = bucketName.trim();
     const bucket = s3.Bucket.fromBucketName(this, "ImportBucket", trimmedBucketName);
     const bucketArn = bucket.bucketArn;
+
+    const importBucketCorsRule = {
+      AllowedHeaders: ["*"],
+      AllowedMethods: ["PUT", "GET", "HEAD"],
+      AllowedOrigins: ["*"],
+      ExposeHeaders: ["ETag"],
+      MaxAgeSeconds: 3000
+    };
+
+    new AwsCustomResource(this, "ImportBucketCors", {
+      onCreate: {
+        service: "S3",
+        action: "putBucketCors",
+        parameters: {
+          Bucket: trimmedBucketName,
+          CORSConfiguration: { CORSRules: [importBucketCorsRule] }
+        },
+        physicalResourceId: PhysicalResourceId.of(`${trimmedBucketName}-cors`)
+      },
+      onUpdate: {
+        service: "S3",
+        action: "putBucketCors",
+        parameters: {
+          Bucket: trimmedBucketName,
+          CORSConfiguration: { CORSRules: [importBucketCorsRule] }
+        },
+        physicalResourceId: PhysicalResourceId.of(`${trimmedBucketName}-cors`)
+      },
+      policy: AwsCustomResourcePolicy.fromSdkCalls({
+        resources: [bucketArn]
+      })
+    });
 
     const lambdaEnv: Record<string, string> = {
       IMPORT_BUCKET_NAME: trimmedBucketName,

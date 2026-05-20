@@ -22,7 +22,9 @@ export const handler: S3Handler = async (event) => {
     const getOut = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
     const stream = await objectBodyToReadable(getOut.Body);
 
-    await pipeCsvRows(stream, console.log);
+    await pipeCsvRows(stream, (row) => {
+      console.log(JSON.stringify(row));
+    });
 
     const relativeName = key.slice("uploaded/".length);
     const destKey = `parsed/${relativeName}`;

@@ -70,7 +70,9 @@ describe("importFileParser", () => {
 
     await importFileParserHandler(event, {} as never);
 
-    expect(console.log).toHaveBeenCalledWith(JSON.stringify({ title: "Book", price: "10" }));
+    expect(console.log).toHaveBeenCalledWith(
+      JSON.stringify({ title: "Book", price: "10" })
+    );
 
     expect(mockSend.mock.calls.length).toBe(3);
 
