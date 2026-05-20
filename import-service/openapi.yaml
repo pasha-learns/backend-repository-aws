@@ -1,0 +1,44 @@
+openapi: 3.0.3
+info:
+  title: Import Service
+  description: Presigned S3 upload URLs and CSV import processing
+  version: 1.0.0
+paths:
+  /import:
+    get:
+      summary: Get presigned PUT URL for CSV upload
+      operationId: importProductsFile
+      parameters:
+        - name: name
+          in: query
+          required: true
+          description: CSV file name to upload under uploaded/
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Plain-text presigned URL for PutObject to uploaded/${name}
+          content:
+            text/plain:
+              schema:
+                type: string
+                format: uri
+        "400":
+          description: Missing or invalid name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+        "500":
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorBody"
+components:
+  schemas:
+    ErrorBody:
+      type: object
+      properties:
+        message:
+          type: string
