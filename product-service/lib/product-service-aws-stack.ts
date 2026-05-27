@@ -68,23 +68,30 @@ export class ProductServiceAwsStack extends cdk.Stack {
       topicName: "createProductTopic",
     });
 
-    createProductTopic.addSubscription(
-      new subs.EmailSubscription(notificationEmail.trim(), {
-        filterPolicy: {
-          price: sns.SubscriptionFilter.numericFilter({ lessThan: 100 }),
-        },
-      })
-    );
+    const lowPriceEmail = notificationEmail.trim();
+    const highPriceEmail = highPriceNotificationEmail.trim();
 
-    createProductTopic.addSubscription(
-      new subs.EmailSubscription(highPriceNotificationEmail, {
-        filterPolicy: {
-          price: sns.SubscriptionFilter.numericFilter({
-            greaterThanOrEqualTo: 100,
-          }),
-        },
-      })
-    );
+    if (lowPriceEmail === highPriceEmail) {
+      createProductTopic.addSubscription(new subs.EmailSubscription(lowPriceEmail));
+    } else {
+      createProductTopic.addSubscription(
+        new subs.EmailSubscription(lowPriceEmail, {
+          filterPolicy: {
+            price: sns.SubscriptionFilter.numericFilter({ lessThan: 100 }),
+          },
+        })
+      );
+
+      createProductTopic.addSubscription(
+        new subs.EmailSubscription(highPriceEmail, {
+          filterPolicy: {
+            price: sns.SubscriptionFilter.numericFilter({
+              greaterThanOrEqualTo: 100,
+            }),
+          },
+        })
+      );
+    }
 
     const getProductsList = new NodejsFunction(this, "GetProductsList", {
       runtime: Runtime.NODEJS_22_X,
