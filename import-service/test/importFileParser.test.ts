@@ -5,7 +5,7 @@ import { handler as importFileParserHandler } from "../lambda/handlers/importFil
 jest.mock("@aws-sdk/client-s3", () => {
   const send = jest.fn();
   return {
-    __mockSend: send,
+    __mockS3Send: send,
     S3Client: jest.fn(() => ({ send })),
     GetObjectCommand: jest.fn((input: unknown) => input),
     CopyObjectCommand: jest.fn((input: unknown) => input),
@@ -13,27 +13,39 @@ jest.mock("@aws-sdk/client-s3", () => {
   };
 });
 
-const { __mockSend: mockSend } = jest.requireMock("@aws-sdk/client-s3") as {
-  __mockSend: jest.Mock;
+jest.mock("@aws-sdk/client-sqs", () => {
+  const send = jest.fn();
+  return {
+    __mockSqsSend: send,
+    SQSClient: jest.fn(() => ({ send })),
+    SendMessageCommand: jest.fn((input: unknown) => input)
+  };
+});
+
+const { __mockS3Send: mockS3Send } = jest.requireMock("@aws-sdk/client-s3") as {
+  __mockS3Send: jest.Mock;
+};
+
+const { __mockSqsSend: mockSqsSend } = jest.requireMock("@aws-sdk/client-sqs") as {
+  __mockSqsSend: jest.Mock;
 };
 
 describe("importFileParser", () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    jest.spyOn(console, "log").mockImplementation(() => {});
+    process.env.CATALOG_ITEMS_QUEUE_URL =
+      "https://sqs.eu-west-1.amazonaws.com/123456789012/catalogItemsQueue";
   });
 
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  test("streams CSV rows to logs then copies to parsed and deletes uploaded object", async () => {
+  test("sends CSV rows to SQS then copies to parsed and deletes uploaded object", async () => {
     const csvBody = Readable.from(Buffer.from("title,price\nBook,10\n"));
 
-    mockSend
+    mockS3Send
       .mockResolvedValueOnce({ Body: csvBody })
       .mockResolvedValueOnce({})
       .mockResolvedValueOnce({});
+
+    mockSqsSend.mockResolvedValue({});
 
     const event: S3Event = {
       Records: [
@@ -70,18 +82,25 @@ describe("importFileParser", () => {
 
     await importFileParserHandler(event, {} as never);
 
-    expect(console.log).toHaveBeenCalledWith(JSON.stringify({ title: "Book", price: "10" }));
+    expect(mockSqsSend).toHaveBeenCalledTimes(1);
+    expect(mockSqsSend.mock.calls[0]?.[0]).toMatchObject({
+      QueueUrl: process.env.CATALOG_ITEMS_QUEUE_URL,
+      MessageBody: JSON.stringify({
+        title: "Book",
+        price: 10
+      })
+    });
 
-    expect(mockSend.mock.calls.length).toBe(3);
+    expect(mockS3Send.mock.calls.length).toBe(3);
 
-    const copyArg = mockSend.mock.calls[1]?.[0];
+    const copyArg = mockS3Send.mock.calls[1]?.[0];
     expect(copyArg).toMatchObject({
       Bucket: "bucket-one",
       Key: "parsed/products.csv",
       CopySource: "bucket-one/uploaded/products.csv"
     });
 
-    const deleteArg = mockSend.mock.calls[2]?.[0];
+    const deleteArg = mockS3Send.mock.calls[2]?.[0];
     expect(deleteArg).toMatchObject({
       Bucket: "bucket-one",
       Key: "uploaded/products.csv"

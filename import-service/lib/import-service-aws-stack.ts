@@ -7,7 +7,26 @@ import { Runtime } from "aws-cdk-lib/aws-lambda";
 import { NodejsFunction } from "aws-cdk-lib/aws-lambda-nodejs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as s3n from "aws-cdk-lib/aws-s3-notifications";
+import {
+  AwsCustomResource,
+  AwsCustomResourcePolicy,
+  PhysicalResourceId
+} from "aws-cdk-lib/custom-resources";
 import type { Construct } from "constructs";
+
+function queueArnFromUrl(queueUrl: string): string {
+  const match = queueUrl.match(
+    /^https:\/\/sqs\.([a-z0-9-]+)\.amazonaws\.com\/(\d+)\/(.+)$/
+  );
+  if (!match) {
+    throw new Error(
+      `Invalid catalogItemsQueueUrl "${queueUrl}". Expected https://sqs.<region>.amazonaws.com/<account>/<queue-name>`
+    );
+  }
+
+  const [, region, accountId, queueName] = match;
+  return `arn:aws:sqs:${region}:${accountId}:${queueName}`;
+}
 
 export class ImportServiceAwsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -20,9 +39,52 @@ export class ImportServiceAwsStack extends cdk.Stack {
       );
     }
 
+    const catalogItemsQueueUrl = this.node.tryGetContext(
+      "catalogItemsQueueUrl"
+    ) as string | undefined;
+    if (!catalogItemsQueueUrl?.trim()) {
+      throw new Error(
+        'CDK context "catalogItemsQueueUrl" is required (deploy product-service first, then pass -c catalogItemsQueueUrl=<CatalogItemsQueueUrl output>).'
+      );
+    }
+
     const trimmedBucketName = bucketName.trim();
+    const trimmedQueueUrl = catalogItemsQueueUrl.trim();
+    const catalogItemsQueueArn = queueArnFromUrl(trimmedQueueUrl);
     const bucket = s3.Bucket.fromBucketName(this, "ImportBucket", trimmedBucketName);
     const bucketArn = bucket.bucketArn;
+
+    const importBucketCorsRule = {
+      AllowedHeaders: ["*"],
+      AllowedMethods: ["PUT", "GET", "HEAD"],
+      AllowedOrigins: ["*"],
+      ExposeHeaders: ["ETag"],
+      MaxAgeSeconds: 3000
+    };
+
+    new AwsCustomResource(this, "ImportBucketCors", {
+      onCreate: {
+        service: "S3",
+        action: "putBucketCors",
+        parameters: {
+          Bucket: trimmedBucketName,
+          CORSConfiguration: { CORSRules: [importBucketCorsRule] }
+        },
+        physicalResourceId: PhysicalResourceId.of(`${trimmedBucketName}-cors`)
+      },
+      onUpdate: {
+        service: "S3",
+        action: "putBucketCors",
+        parameters: {
+          Bucket: trimmedBucketName,
+          CORSConfiguration: { CORSRules: [importBucketCorsRule] }
+        },
+        physicalResourceId: PhysicalResourceId.of(`${trimmedBucketName}-cors`)
+      },
+      policy: AwsCustomResourcePolicy.fromSdkCalls({
+        resources: [bucketArn]
+      })
+    });
 
     const lambdaEnv: Record<string, string> = {
       IMPORT_BUCKET_NAME: trimmedBucketName,
@@ -51,7 +113,10 @@ export class ImportServiceAwsStack extends cdk.Stack {
       runtime: Runtime.NODEJS_22_X,
       entry: path.join(__dirname, "..", "lambda", "handlers", "importFileParser.ts"),
       handler: "handler",
-      environment: lambdaEnv,
+      environment: {
+        ...lambdaEnv,
+        CATALOG_ITEMS_QUEUE_URL: trimmedQueueUrl
+      },
       bundling: {
         minify: true,
         sourceMap: true
@@ -63,6 +128,13 @@ export class ImportServiceAwsStack extends cdk.Stack {
       new iam.PolicyStatement({
         actions: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
         resources: [`${bucketArn}/uploaded/*`, `${bucketArn}/parsed/*`]
+      })
+    );
+
+    importFileParser.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["sqs:SendMessage"],
+        resources: [catalogItemsQueueArn]
       })
     );
 
